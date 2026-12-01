@@ -59,3 +59,4 @@ even if the title turns out to be a poor one.
 | [ADR-0006 — PostgreSQL on CloudNativePG with NFS storage](0006-postgresql-on-cloudnativepg-with-nfs-storage.md) | `accepted` |
 | [ADR-0007 — Gateway API as the shared ingress](0007-gateway-api-as-the-shared-ingress.md) | `accepted` |
 | [ADR-0008 — A read-only role for the t0 MCP](0008-a-read-only-role-for-the-t0-mcp.md) | `accepted` |
+| [ADR-0009 — FreshRSS on CloudNativePG](0009-freshrss-on-cloudnativepg.md) | `accepted` |

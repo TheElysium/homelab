@@ -92,3 +92,12 @@
   tags: [excalidraw]
   roles:
     - excalidraw
+
+- name: Deploy FreshRSS
+  hosts: control_plane
+  become: true
+  # After postgres: the unattended install on first boot writes its schema to
+  # the freshrss database, which this role creates on the CNPG cluster.
+  tags: [freshrss]
+  roles:
+    - freshrss

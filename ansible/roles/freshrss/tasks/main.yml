@@ -1,0 +1,171 @@
+---
+- name: Check that the FreshRSS passwords are defined
+  # Assert on the vault variables themselves, not on rendered values, the
+  # same contract as the postgres role: a missing vault stops the play with
+  # a message rather than deploying a FreshRSS that cannot install. The
+  # database password is asserted by the postgres role too; asserting it
+  # here keeps this role runnable on its own, through --tags freshrss.
+  ansible.builtin.assert:
+    that:
+      - freshrss_db_password is defined
+      - freshrss_admin_password is defined
+      - freshrss_admin_api_password is defined
+    fail_msg: >-
+      freshrss_db_password, freshrss_admin_password or
+      freshrss_admin_api_password is not defined. From the ansible
+      directory, run ansible-vault edit group_vars/all/vault.yml, add the
+      three keys, then replay with --ask-vault-pass.
+
+- name: Create the addon manifest directory
+  ansible.builtin.file:
+    path: "{{ freshrss_addon_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check that the PostgreSQL cluster exists
+  # --tags freshrss on a cluster without the postgres role would otherwise
+  # spend its retries below in raw kubectl errors.
+  ansible.builtin.command:
+    cmd: kubectl get cluster postgres -n postgres
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+  failed_when: false
+  register: freshrss_postgres_cluster
+
+- name: The PostgreSQL cluster is running
+  ansible.builtin.assert:
+    that: freshrss_postgres_cluster.rc == 0
+    fail_msg: >-
+      The PostgreSQL cluster postgres is absent from the postgres namespace.
+      FreshRSS keeps its articles in it (ADR-0009); run ansible-playbook
+      site.yml --tags postgres --ask-vault-pass first.
+
+- name: Wait for the FreshRSS database role to be reconciled
+  # The postgres role declares the role in the Cluster spec, but on a first
+  # run the operator applies it asynchronously; creating the database below
+  # against a missing owner would produce a database owned by nobody useful.
+  # The namespace and cluster names mirror roles/postgres/defaults/main.yml.
+  ansible.builtin.command:
+    cmd: >-
+      kubectl exec -n postgres svc/postgres-rw
+      -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = '{{ freshrss_db_user }}'"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: freshrss_role_ready
+  until: freshrss_role_ready.rc == 0 and freshrss_role_ready.stdout == '1'
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Read whether the FreshRSS database exists
+  # The operator manages roles, not databases: creating this one is left to
+  # its consumer. Read first, so that a replay reports changed=0.
+  ansible.builtin.command:
+    cmd: >-
+      kubectl exec -n postgres svc/postgres-rw
+      -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ freshrss_db_name }}'"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+  register: freshrss_database_exists
+
+- name: Create the FreshRSS database
+  ansible.builtin.command:
+    cmd: >-
+      kubectl exec -n postgres svc/postgres-rw
+      -- psql -c "CREATE DATABASE {{ freshrss_db_name }} OWNER {{ freshrss_db_user }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  # The read above gates this task on the database being absent, so a run
+  # here always changes something.
+  changed_when: true
+  when: freshrss_database_exists.stdout != '1'
+
+- name: Create the freshrss namespace
+  # The manifest below declares the namespace too; creating it here keeps
+  # the bootstrap Secret ahead of the first pod, the way the postgres role
+  # does for the t0 DSN Secret.
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      kubectl create namespace {{ freshrss_namespace }}
+      --dry-run=client -o yaml | kubectl apply -f -
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: freshrss_namespace_apply
+  changed_when: "'created' in freshrss_namespace_apply.stdout"
+
+- name: Create the FreshRSS bootstrap secret
+  # Two strings feed the image's unattended install (FRESHRSS_INSTALL) and
+  # first-user creation (FRESHRSS_USER). The entrypoint reads them on first
+  # boot only and answers "already installed" on later starts, so the
+  # values live in a Secret, not in the manifest: the offline render for
+  # kube-linter never sees them, and a rotation through the vault reaches
+  # the Secret but cannot corrupt a running instance.
+  # The strings are shell-escaped for the single-quoted arguments; the vault
+  # values never reach this task unescaped.
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      kubectl create secret generic {{ freshrss_bootstrap_secret }}
+      -n {{ freshrss_namespace }}
+      --from-literal=install='{{ freshrss_install_string | replace("'", "'\\''") }}'
+      --from-literal=user='{{ freshrss_user_string | replace("'", "'\\''") }}'
+      --dry-run=client -o yaml | kubectl apply -f -
+    executable: /bin/bash
+  vars:
+    freshrss_install_string: >-
+      --api-enabled
+      --base-url http://{{ freshrss_hostname }}
+      --db-base {{ freshrss_db_name }}
+      --db-host {{ freshrss_db_host }}
+      --db-password {{ freshrss_db_password }}
+      --db-type pgsql
+      --db-user {{ freshrss_db_user }}
+      --default-user {{ freshrss_admin_user }}
+      --language {{ freshrss_language }}
+    freshrss_user_string: >-
+      --api-password {{ freshrss_admin_api_password }}
+      --email {{ freshrss_admin_email }}
+      --language {{ freshrss_language }}
+      --password {{ freshrss_admin_password }}
+      --user {{ freshrss_admin_user }}
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: freshrss_bootstrap_apply
+  changed_when: >-
+    'created' in freshrss_bootstrap_apply.stdout
+    or 'configured' in freshrss_bootstrap_apply.stdout
+  no_log: true
+
+- name: Write the FreshRSS manifest
+  ansible.builtin.template:
+    src: freshrss.yaml.j2
+    dest: "{{ freshrss_manifest }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply the FreshRSS manifest
+  # apply always exits 0, so the change detection reads its output.
+  ansible.builtin.command:
+    cmd: kubectl apply -f {{ freshrss_manifest }}
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: freshrss_apply
+  changed_when: >-
+    'created' in freshrss_apply.stdout
+    or 'configured' in freshrss_apply.stdout
+
+- name: Wait for FreshRSS to be running
+  ansible.builtin.command:
+    cmd: >-
+      kubectl -n {{ freshrss_namespace }} rollout status
+      deployment/freshrss --timeout={{ freshrss_rollout_timeout }}
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false

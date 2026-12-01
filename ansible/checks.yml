@@ -186,3 +186,60 @@
           postgres role creates both; run ansible-playbook site.yml
           --tags postgres --ask-vault-pass.
         success_msg: "t0_mcp_ro reconciled, t0-mcp-ro-dsn present in t0"
+
+- name: Verify the FreshRSS deployment path
+  hosts: control_plane
+  gather_facts: false
+  become: true
+
+  tasks:
+    # Names mirror roles/postgres/defaults/main.yml and
+    # roles/freshrss/defaults/main.yml; failed_when: false so the assert
+    # below is what reports.
+    - name: Read the reconciled managed roles of the PostgreSQL cluster
+      ansible.builtin.command:
+        cmd: >-
+          kubectl get cluster postgres -n postgres
+          -o 'jsonpath={.status.managedRolesStatus.byStatus.reconciled}'
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      changed_when: false
+      failed_when: false
+      register: freshrss_role_reconciled
+
+    - name: Read the FreshRSS bootstrap secret
+      ansible.builtin.command:
+        cmd: kubectl get secret freshrss-bootstrap -n freshrss
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      changed_when: false
+      failed_when: false
+      register: freshrss_bootstrap_secret
+
+    - name: Read whether the FreshRSS database exists
+      ansible.builtin.command:
+        cmd: >-
+          kubectl exec -n postgres svc/postgres-rw
+          -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'freshrss'"
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      changed_when: false
+      failed_when: false
+      register: freshrss_database
+
+    - name: The FreshRSS role is reconciled, its secret and database are in place
+      ansible.builtin.assert:
+        that:
+          - "'freshrss' in freshrss_role_reconciled.stdout"
+          - freshrss_bootstrap_secret.rc == 0
+          - freshrss_database.stdout == '1'
+        fail_msg: >-
+          The role freshrss is not reconciled (status:
+          {{ freshrss_role_reconciled.stdout | default('cluster unreadable', true) }}),
+          secret freshrss-bootstrap is missing from the freshrss namespace, or
+          the freshrss database does not exist. The postgres and freshrss
+          roles create all three; run ansible-playbook site.yml
+          --tags postgres,freshrss --ask-vault-pass.
+        success_msg: >-
+          freshrss reconciled, freshrss-bootstrap present in freshrss,
+          database freshrss exists

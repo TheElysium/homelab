@@ -53,6 +53,21 @@ postgres_t0_mcp_dsn_key: dsn
 # the cluster only through the two Secrets above and is never committed.
 postgres_t0_mcp_ro_password: "{{ t0_mcp_ro_password }}"
 
+# FreshRSS keeps its articles in the cluster's PostgreSQL (ADR-0009). Same
+# pattern as the t0 MCP role above: a login role with its password Secret,
+# declared in the Cluster spec and reconciled by the operator. The database
+# itself is created by the freshrss role — the operator manages roles, not
+# databases.
+postgres_freshrss_role: freshrss
+# The application is one pod plus one CronJob; anything above this ceiling
+# would signal a leak or a runaway script, not traffic.
+postgres_freshrss_connection_limit: 4
+postgres_freshrss_password_secret: postgres-freshrss
+
+# Set in an ansible-vault file, like the t0 MCP password: it reaches the
+# cluster only through the Secret above and is never committed.
+postgres_freshrss_password: "{{ freshrss_db_password }}"
+
 # The Grafana sidecar ships with kube-prometheus-stack and picks up dashboard
 # ConfigMaps from its namespace by label.
 postgres_dashboard_namespace: monitoring

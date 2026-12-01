@@ -15,6 +15,7 @@
     render_roles:
       - cilium
       - excalidraw
+      - freshrss
       - monitoring
       - nfs_provisioner
       - postgres
