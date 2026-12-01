@@ -1,0 +1,54 @@
+---
+freshrss_namespace: freshrss
+
+# 1.31.0, pinned by digest as of 2026-11-30.
+freshrss_image: docker.io/freshrss/freshrss@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066
+
+freshrss_hostname: freshrss.homelab.internal
+
+freshrss_addon_dir: /etc/kubernetes/addons
+freshrss_manifest: "{{ freshrss_addon_dir }}/freshrss.yaml"
+
+freshrss_rollout_timeout: 180s
+
+# The articles live in PostgreSQL (ADR-0009); this volume only carries the
+# application state — configuration, users, favicons. The declared size is
+# not enforced by NFS, like every nfs-client volume.
+freshrss_storage_class: nfs-client
+freshrss_data_volume_size: 1Gi
+
+freshrss_resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# The feed refresh runs as a Kubernetes CronJob executing the same script the
+# image's built-in CRON_MIN cron would (app/actualize_script.php, as
+# www-data). Every 15 minutes keeps a 30-feed list fresh without load.
+freshrss_cron_schedule: "*/15 * * * *"
+freshrss_cron_resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+# The database, on the cluster's PostgreSQL. The role and its password Secret
+# are declared by the postgres role; the names mirror
+# roles/postgres/defaults/main.yml. No --db-port flag exists and the -rw
+# service listens on 5432, the client's default.
+freshrss_db_host: postgres-rw.postgres.svc
+freshrss_db_name: freshrss
+freshrss_db_user: freshrss
+
+# The install runs unattended through the image's FRESHRSS_INSTALL and
+# FRESHRSS_USER entries — read on first boot only, ignored on every later
+# start, so the deployment rebuilds from scratch without a manual web
+# install. The Google Reader API is enabled for the mobile clients
+# (FeedMe, Reeder).
+freshrss_bootstrap_secret: freshrss-bootstrap
+freshrss_admin_user: admin
+freshrss_admin_email: admin@homelab.internal
+freshrss_language: fr

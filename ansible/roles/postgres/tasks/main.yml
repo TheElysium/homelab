@@ -94,6 +94,41 @@
     or 'configured' in postgres_t0_mcp_password_apply.stdout
   no_log: true
 
+- name: Check that the FreshRSS database password is defined
+  # Same contract as the t0 MCP assert above: assert on the vault variable
+  # itself, so a missing vault stops the play before anything is created.
+  ansible.builtin.assert:
+    that: freshrss_db_password is defined
+    fail_msg: >-
+      freshrss_db_password is not defined. From the ansible directory, run
+      ansible-vault edit group_vars/all/vault.yml, add freshrss_db_password,
+      freshrss_admin_password and freshrss_admin_api_password, then replay
+      with --ask-vault-pass.
+
+- name: Create the FreshRSS role password secret
+  # Same contract as the t0 MCP secret above: applied before the Cluster
+  # manifest, because the managed role references this Secret by name and a
+  # missing Secret fails the operator's first reconciliation of the role.
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      kubectl create secret generic {{ postgres_freshrss_password_secret }}
+      -n {{ postgres_namespace }}
+      --type=kubernetes.io/basic-auth
+      --from-literal=username={{ postgres_freshrss_role }}
+      --from-literal=password='{{ postgres_freshrss_password | replace("'", "'\\''") }}'
+      --dry-run=client -o yaml
+      | kubectl label --local -f - cnpg.io/reload=true -o yaml
+      | kubectl apply -f -
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: postgres_freshrss_password_apply
+  changed_when: >-
+    'created' in postgres_freshrss_password_apply.stdout
+    or 'configured' in postgres_freshrss_password_apply.stdout
+  no_log: true
+
 - name: Write the cluster manifest
   ansible.builtin.template:
     src: postgres-cluster.yaml.j2

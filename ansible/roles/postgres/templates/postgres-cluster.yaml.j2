@@ -58,3 +58,12 @@ spec:
         connectionLimit: {{ postgres_t0_mcp_connection_limit }}
         passwordSecret:
           name: {{ postgres_t0_mcp_password_secret }}
+      # The FreshRSS application role (see ADR-0009). Read-write within the
+      # freshrss database only; the database is created by the freshrss role,
+      # since the operator manages roles, not databases.
+      - name: {{ postgres_freshrss_role }}
+        ensure: present
+        login: true
+        connectionLimit: {{ postgres_freshrss_connection_limit }}
+        passwordSecret:
+          name: {{ postgres_freshrss_password_secret }}

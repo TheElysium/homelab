@@ -145,7 +145,7 @@ flowchart TB
 
     subgraph GV["group_vars"]
         ALL["all/main.yml<br/>timezone, internal_iface, lan_iface<br/>nfs_server_ip, nfs_export_path"]
-        VAULT["all/vault.yml — ansible-vault<br/>grafana_admin_password, t0_mcp_ro_password"]
+        VAULT["all/vault.yml — ansible-vault<br/>grafana_admin_password, t0_mcp_ro_password<br/>freshrss_db_password, freshrss_admin_password<br/>freshrss_admin_api_password"]
         K8S["k8s_cluster.yml<br/>kubernetes_version, CIDRs<br/>kube_apiserver_endpoint"]
         STO["storage.yml<br/>data device, export options"]
     end
@@ -159,7 +159,7 @@ Two variables in `all/main.yml` are derived from inventory data. `nfs_server_ip`
 `hostvars[groups['storage'][0]].internal_ip`, and `kube_apiserver_endpoint` from
 the control-plane host. This keeps the server and mount addresses consistent.
 
-### The ten plays
+### The eleven plays
 
 Collections first — the run fails at parse time without them:
 
@@ -174,13 +174,15 @@ One value is not in the repository. Grafana's admin password lives in an
 ansible-vault create group_vars/all/vault.yml
 ```
 
-It holds two keys, `grafana_admin_password` and `t0_mcp_ro_password`. The
-`monitoring` and `postgres` roles assert their presence before doing anything,
-so a missing vault stops the play with a message rather than deploying an
-unreachable Grafana or a database role that cannot log in. The roles write the
-values into Kubernetes Secrets and point the charts at them, rather than
-passing them through the Helm values, which keeps the passwords out of the
-deploy tasks and their diagnostics.
+It holds five keys: `grafana_admin_password`, `t0_mcp_ro_password`, and the
+three FreshRSS passwords — `freshrss_db_password`, `freshrss_admin_password`,
+`freshrss_admin_api_password`. The `monitoring`, `postgres` and `freshrss`
+roles assert their presence before doing anything, so a missing vault stops
+the play with a message rather than deploying an unreachable Grafana, a
+database role that cannot log in, or a FreshRSS that cannot install. The
+roles write the values into Kubernetes Secrets and point the workloads at
+them, rather than passing them through the Helm values, which keeps the
+passwords out of the deploy tasks and their diagnostics.
 
 `vault.yml` is gitignored. An encrypted vault would be safe to commit, but the rule
 matches the one already applied to keys and Terraform state: one forgotten
@@ -202,11 +204,14 @@ flowchart TB
     P8["8 · control_plane → monitoring<br/>local PV, kube-prometheus-stack"]
     P9["9 · control_plane → postgres<br/>CloudNativePG operator, PostgreSQL cluster"]
     P10["10 · control_plane → excalidraw<br/>Deployment + HTTPRoute on the shared Gateway"]
+    P11["11 · control_plane → freshrss<br/>FreshRSS on the CNPG cluster, Deployment + CronJob + HTTPRoute"]
 
-    P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10 --> P11
     P6 -.->|"needs a schedulable node"| P7
     P7 -.->|"claims volumes through nfs-client"| P9
     P5 -.->|"owns the shared Gateway"| P10
+    P5 -.->|"route on the shared Gateway"| P11
+    P9 -.->|"database on the PostgreSQL cluster"| P11
     P5 -.->|"no node is Ready without a CNI"| P6
     P4 -.->|"mints the join token"| P6
 ```

@@ -1,0 +1,184 @@
+{{ ansible_managed | comment }}
+#
+# FreshRSS. Articles live in the cluster's PostgreSQL (ADR-0009); the PVC
+# carries only the application state — configuration, users, favicons. The
+# install and the first user are created unattended from the bootstrap
+# Secret on first boot. Exposed through the shared Gateway (ADR-0007),
+# whose name and namespace mirror roles/cilium/defaults/main.yml.
+#
+# The feed refresh is a CronJob running the same script the image's own
+# CRON_MIN cron would, as the same user (www-data): Kubernetes schedules,
+# retries and reports the runs, where a crond inside the pod would hide
+# them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ freshrss_namespace }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: freshrss-data
+  namespace: {{ freshrss_namespace }}
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: {{ freshrss_storage_class }}
+  resources:
+    requests:
+      storage: {{ freshrss_data_volume_size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: freshrss
+  namespace: {{ freshrss_namespace }}
+  labels:
+    app.kubernetes.io/name: freshrss
+  annotations:
+    ignore-check.kube-linter.io/run-as-non-root: >-
+      Stock Apache image: the master starts as root to bind port 80 and
+      switch its workers to uid 33.
+    ignore-check.kube-linter.io/no-read-only-root-fs: >-
+      Stock Apache image: the entrypoint writes its environment dump and
+      logs, and the master writes to /var/run and /var/cache.
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: freshrss
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: freshrss
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # The image's entrypoint chowns the data directory to www-data;
+        # the group makes the NFS volume writable for it either way.
+        fsGroup: 33
+      containers:
+        - name: freshrss
+          image: {{ freshrss_image }}
+          ports:
+            - name: http
+              containerPort: 80
+          env:
+            - name: TZ
+              value: {{ timezone }}
+            # Read by the entrypoint on first boot only; later starts
+            # answer "already installed" and change nothing.
+            - name: FRESHRSS_INSTALL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ freshrss_bootstrap_secret }}
+                  key: install
+            - name: FRESHRSS_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ freshrss_bootstrap_secret }}
+                  key: user
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [NET_RAW]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /var/www/FreshRSS/data
+          resources:
+{{ freshrss_resources | to_nice_yaml(indent=2) | indent(12, true) }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: freshrss-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: freshrss
+  namespace: {{ freshrss_namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: freshrss
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: freshrss
+  namespace: {{ freshrss_namespace }}
+spec:
+  parentRefs:
+    - name: homelab
+      namespace: gateway-system
+      sectionName: http
+  hostnames:
+    - {{ freshrss_hostname }}
+  rules:
+    - backendRefs:
+        - name: freshrss
+          port: 80
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: freshrss-actualize
+  namespace: {{ freshrss_namespace }}
+spec:
+  schedule: "{{ freshrss_cron_schedule }}"
+  # Feeds refresh faster than any run takes; an overlapping run would only
+  # contend for the same database rows.
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 33
+            runAsGroup: 33
+            runAsNonRoot: true
+            fsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          restartPolicy: Never
+          containers:
+            - name: actualize
+              image: {{ freshrss_image }}
+              command: [php, /var/www/FreshRSS/app/actualize_script.php]
+              env:
+                - name: TZ
+                  value: {{ timezone }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [NET_RAW]
+                readOnlyRootFilesystem: true
+                seccompProfile:
+                  type: RuntimeDefault
+              volumeMounts:
+                - name: data
+                  mountPath: /var/www/FreshRSS/data
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+{{ freshrss_cron_resources | to_nice_yaml(indent=2) | indent(16, true) }}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: freshrss-data
+            - name: tmp
+              emptyDir: {}
