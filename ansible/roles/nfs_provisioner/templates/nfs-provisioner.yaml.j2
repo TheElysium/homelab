@@ -135,5 +135,10 @@ metadata:
 provisioner: {{ nfs_provisioner_name }}
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
+# NFS does not enforce capacity: a PVC request is only metadata, and growing
+# one is a label change, not a copy. Allowing expansion is what lets an
+# operator raise a request on an existing volume — without it the CNPG
+# reconciler loops on the resize and the Cluster never returns to Ready.
+allowVolumeExpansion: {{ nfs_provisioner_allow_volume_expansion | string | lower }}
 parameters:
   archiveOnDelete: "{{ nfs_provisioner_archive_on_delete | string | lower }}"

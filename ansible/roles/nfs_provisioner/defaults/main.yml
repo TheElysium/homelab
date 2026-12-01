@@ -9,6 +9,12 @@ nfs_provisioner_name: k8s-sigs.io/nfs-subdir-external-provisioner
 nfs_provisioner_storage_class: nfs-client
 nfs_provisioner_default_class: true
 
+# Lets a PVC's request grow after creation. On NFS the request is not
+# enforced, so an expansion is only a label change — but without the flag the
+# API server rejects it and an operator trying to resize (CNPG, on replay)
+# fails its reconciliation loop.
+nfs_provisioner_allow_volume_expansion: true
+
 # On true, deleting a claim renames its directory to archived-<name>.
 nfs_provisioner_archive_on_delete: true
 
