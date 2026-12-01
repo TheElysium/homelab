@@ -46,7 +46,7 @@ The Proxmox host is a single point of failure for the entire lab.
 | Ansible — `monitoring` | Done | `kube-prometheus-stack`, Prometheus on a `local` PV, Grafana on `192.168.1.210` |
 | Ansible — `postgres` | Done | CloudNativePG operator, single-instance PostgreSQL cluster on `nfs-client`, PodMonitor + Grafana storage dashboard, read-only `t0_mcp_ro` role for the t0 MCP server |
 | Ansible — `excalidraw` | Done | Stateless whiteboard at `excalidraw.homelab.internal`, behind the shared Gateway |
-| Ansible — `freshrss` | Ready, not applied | RSS reader at `freshrss.homelab.internal`, articles on CloudNativePG (ADR-0009); deploy with `--tags freshrss` once the three vault keys exist |
+| Ansible — `freshrss` | Done | RSS reader at `freshrss.homelab.internal`, articles on CloudNativePG (ADR-0009) |
 
 ## Limitations
 
